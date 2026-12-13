@@ -212,4 +212,122 @@ check('calibration with closed windows fits leakage only, says window ACH is not
   assert.strictEqual(E.fitCalibration(p, 'breaks', readings.slice(0, 3)), null);
 });
 
+check('robust plan holds target in combined +/-30% worst case (normal plan worst = 1,428)', () => {
+  const normal = E.optimizePlan(p, 1000);
+  assert.strictEqual(Math.round(normal.worstPeak), 1428);
+  assert.ok(normal.worstPeak > 1000, 'normal plan should not survive worst case');
+  const robust = E.optimizeRobustPlan(p, 1000);
+  assert.strictEqual(robust.feasible, true);
+  assert.ok(robust.worstPeak <= 1000, 'robust worst ' + robust.worstPeak);
+  assert.strictEqual(Math.round(robust.worstPeak), 990);
+  assert.strictEqual(Math.round(robust.sim.peak), 730);
+  assert.ok(robust.sim.airExchangeM3 > normal.sim.airExchangeM3, 'robustness costs air');
+  const extraKwh = E.conditioningKwh(robust.sim.airExchangeM3 - normal.sim.airExchangeM3, 15);
+  assert.ok(Math.abs(extraKwh - 16.9) < 0.2, 'extra kWh ' + extraKwh);
+});
+
+check('robust plan reports infeasible honestly when even full-open cannot guarantee target', () => {
+  const robust800 = E.optimizeRobustPlan(p, 800);
+  assert.strictEqual(robust800.feasible, false);
+  assert.ok(robust800.worstPeak > 800);
+  assert.strictEqual(Math.round(robust800.worstPeak), 928);
+});
+
+check('long break (lunch) extends the day, schedule and segments consistently', () => {
+  const q = Object.assign({}, p, { longBreakAfter: 3, longBreakMin: 45 });
+  assert.strictEqual(E.dayLengthMin(q), 350 - 10 + 45);
+  assert.strictEqual(E.gapAfter(q, 2), 45);
+  assert.strictEqual(E.gapAfter(q, 1), 10);
+  const opt = E.optimizePlan(q, 1000);
+  assert.strictEqual(opt.sim.totalMin, E.dayLengthMin(q));
+  const sched = E.buildSchedule(q, opt.plan);
+  const lunch = sched.find(a => a.longBreak && a.type === 'break-vent-start');
+  assert.ok(lunch, 'long-break vent action missing');
+  assert.strictEqual(lunch.offsetMin, 3 * 50 + 2 * 10); // after lesson 3
+  for (let i = 1; i < sched.length; i++) assert.ok(sched[i].offsetMin >= sched[i - 1].offsetMin);
+  // A long ventilated lunch cannot hurt vs the same plan without it.
+  const simLong = E.simulateDay(q, opt.plan);
+  assert.ok(simLong.peak <= 1000 || !opt.feasible);
+});
+
+check('long-break ventilation is in the search grid (options up to the longest gap)', () => {
+  const q = Object.assign({}, p, { longBreakAfter: 3, longBreakMin: 45 });
+  const robust = E.optimizeRobustPlan(q, 1000);
+  // 21 openings x 24 break options (0..44 in 2-min steps, plus 45) x 4 micro.
+  assert.strictEqual(robust.candidates, 2016);
+  assert.ok(robust.plan.breakVentMin > q.breakMin,
+    'robust plan should use the long break, got ' + robust.plan.breakVentMin);
+  assert.strictEqual(robust.feasible, true);
+  assert.ok(robust.worstPeak <= 1000, 'robust worst ' + robust.worstPeak);
+  // Default (no long break) grid is unchanged.
+  assert.strictEqual(E.optimizePlan(p, 1000).candidates, 504);
+});
+
+check('windowAch below leakage is floored: opening never ventilates less than closed', () => {
+  const q = Object.assign({}, p, { baseAch: 2, windowAch: 1 });
+  assert.strictEqual(E.fullOpenAch(q), 2);
+  assert.strictEqual(E.effectiveLessonAch(q, 1), 2);
+  assert.strictEqual(E.effectiveLessonAch(q, 0), 2);
+  const segs = E.daySegments(q, { lessonAch: E.effectiveLessonAch(q, 0.5), breakVentMin: 10, microMin: 3 });
+  segs.forEach(seg => assert.ok(seg.ach >= 2 - 1e-9, 'segment ach ' + seg.ach));
+});
+
+check('calibration: first-lesson-only log cannot identify window ACH', () => {
+  const full = E.syntheticReadings(p, 'breaks', 0.6, 9, 0, 42);
+  const firstLesson = full.filter(r => r.min <= p.lessonMin);
+  assert.ok(firstLesson.length >= 6);
+  const fit = E.fitCalibration(p, 'breaks', firstLesson);
+  assert.strictEqual(fit.windowIdentifiable, false);
+  assert.strictEqual(E.windowObserved(p, 'breaks', firstLesson), false);
+  assert.strictEqual(E.windowObserved(p, 'breaks', full), true);
+});
+
+check('calibration decimates per-second logs to a bounded fit size', () => {
+  const dense = [];
+  for (let i = 0; i <= 5000; i++) dense.push({ min: i / 60, ppm: 450 + i / 10 });
+  const dec = E.decimateReadings(dense);
+  assert.ok(dec.length <= E.MAX_FIT_READINGS);
+  assert.strictEqual(dec[0].min, 0);
+  assert.strictEqual(dec[dec.length - 1].min, dense[dense.length - 1].min);
+  const readings = E.syntheticReadings(p, 'breaks', 0.6, 9, 15, 42);
+  const many = [];
+  readings.forEach(r => { for (let k = 0; k < 60; k++) many.push({ min: r.min + k / 60, ppm: r.ppm }); });
+  const fit = E.fitCalibration(p, 'breaks', many);
+  assert.strictEqual(fit.n, many.length);
+  assert.ok(fit.nUsed <= E.MAX_FIT_READINGS, 'nUsed ' + fit.nUsed);
+  assert.ok(Math.abs(fit.baseAch - 0.6) < 0.2, 'baseAch ' + fit.baseAch);
+});
+
+check('clock formatting wraps past midnight, never 24:20', () => {
+  assert.strictEqual(E.formatClock(8 * 60 + 50, 17), '9:07');
+  assert.strictEqual(E.formatClock(23 * 60 + 50, 30), '0:20 (+1d)');
+  assert.strictEqual(E.formatClock(0, 0), '0:00');
+});
+
+check('ICS folding keeps every line within 75 octets (RFC 5545)', () => {
+  const line = 'DESCRIPTION:' + 'AirBell plan — open windows about half during every lesson. '.repeat(6) + '日本語テキスト'.repeat(10);
+  const folded = E.foldIcsLine(line);
+  folded.split('\r\n').forEach(l => {
+    assert.ok(Buffer.byteLength(l, 'utf8') <= 75, 'line ' + Buffer.byteLength(l, 'utf8') + ' octets');
+  });
+  assert.strictEqual(folded.replace(/\r\n /g, ''), line);
+  assert.strictEqual(E.foldIcsLine('SUMMARY:short'), 'SUMMARY:short');
+});
+
+check('all presets x targets x robust on/off: feasibility claims are consistent', () => {
+  Object.keys(PRESETS).forEach(name => {
+    const q = presetParams(name);
+    [800, 1000, 1500].forEach(target => {
+      const normal = E.optimizePlan(q, target);
+      const robust = E.optimizeRobustPlan(q, target);
+      assert.strictEqual(normal.feasible, normal.sim.peak <= target, name + ' ' + target);
+      assert.strictEqual(robust.feasible, robust.worstPeak <= target, name + ' robust ' + target);
+      assert.ok(robust.worstPeak <= normal.worstPeak + 0.5,
+        name + ' ' + target + ': robust worst ' + robust.worstPeak + ' > normal worst ' + normal.worstPeak);
+      if (robust.feasible) assert.ok(robust.sim.peak <= target);
+    });
+  });
+});
+
+
 console.log(passed + ' tests passed');

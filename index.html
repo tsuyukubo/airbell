@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AirBell — the classroom ventilation planner</title>
-<meta name="description" content="AirBell simulates a school day's classroom CO2 with a mass-balance model and searches for the least-disruptive ventilation plan that keeps the air fresh.">
+<meta name="description" content="AirBell simulates a school day's classroom CO2 with a mass-balance model and searches for the lowest-cost (air exchange plus disruption) ventilation plan that keeps the air fresh.">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -17,13 +17,13 @@
 </header>
 
 <section class="hero">
-  <h1>Your classroom air goes stale by 9:07&nbsp;a.m.<br><span class="accent">AirBell rings before it does.</span></h1>
+  <h1 id="heroTitle">Your classroom air goes stale by 9:07&nbsp;a.m.<br><span class="accent">AirBell rings before it does.</span></h1>
   <p class="lede"><strong>Ventilation is a scheduling problem, not a hardware problem.</strong>
   Students exhale CO<sub>2</sub> all day; in a closed classroom it quietly climbs past 2,000&nbsp;ppm,
   far above the 1,000&nbsp;ppm level widely used as a ventilation indicator for occupied rooms.
   AirBell simulates your whole school day with a physics mass-balance model, then searches hundreds
-  of ventilation plans to find the least-disruptive one that keeps the air fresh — when to open
-  windows, and by how much.</p>
+  of ventilation plans to find the lowest-cost one (air exchange plus a disruption penalty)
+  that keeps the air fresh — when to open windows, and by how much.</p>
   <div class="hero-stats" id="heroStats" aria-live="polite"></div>
 </section>
 
@@ -83,10 +83,38 @@
     </div>
     <span class="hint field-note">ΔT prices the heating/cooling cost of fresh air.</span>
 
+    <div class="field-row">
+      <label class="field">
+        <span class="field-head plain">First lesson starts</span>
+        <input type="time" id="startTime" value="08:50">
+      </label>
+      <label class="field">
+        <span class="field-head plain">Long break (lunch) after</span>
+        <select id="longBreakAfter">
+          <option value="0" selected>No long break</option>
+          <option value="1">Lesson 1</option>
+          <option value="2">Lesson 2</option>
+          <option value="3">Lesson 3</option>
+          <option value="4">Lesson 4</option>
+          <option value="5">Lesson 5</option>
+          <option value="6">Lesson 6</option>
+          <option value="7">Lesson 7</option>
+        </select>
+      </label>
+      <label class="field">
+        <span class="field-head">Long-break length <output id="longBreakMinOut"></output></span>
+        <input type="range" id="longBreakMin" min="15" max="90" step="5" value="45">
+      </label>
+    </div>
+    <span class="hint field-note">A long break replaces the normal break after that lesson.
+    The plan ventilates for its first minutes, then windows can close; about 30% of the class is
+    assumed to stay in the room, as at any break (conservative for lunch).</span>
+
     <label class="field">
       <span class="field-head">Windows fully open <output id="windowAchOut"></output></span>
       <input type="range" id="windowAch" min="1" max="20" step="0.25">
       <span class="hint">Air changes per hour (ACH). Cross-ventilation with windows on two sides is often 8–15 ACH; one side only, 3–6.</span>
+      <span class="hint warn" id="windowWarn" hidden></span>
     </label>
 
     <div class="field guide-box">
@@ -111,7 +139,9 @@
       <button type="button" id="winApply" class="small-btn">Use this estimate</button>
       <span class="hint">Rough rule of thumb only — ACH ≈ 3600 × v<sub>eff</sub> × A<sub>open</sub> / V,
       with effective air speed v<sub>eff</sub> ≈ 0.05 m/s (one side) or 0.12 m/s (cross-flow),
-      scaled ×0.6 calm / ×1.6 breezy. A CO<sub>2</sub> sensor log (below) measures your real value.</span>
+      scaled ×0.6 calm / ×1.6 breezy. These speeds are arbitrary planning estimates, not measured
+      constants — treat the result as a starting guess covered by the ±30% sensitivity and robust
+      checks below. A CO<sub>2</sub> sensor log (below) measures your real value.</span>
     </div>
 
     <label class="field">
@@ -130,6 +160,22 @@
       <span class="hint">CO<sub>2</sub> is a ventilation indicator, not a health limit: guidance ranges from
       “above 800 ppm, bring in more fresh air” (CDC) to 800/1,500 ppm good/poor bands for schools (UK DfE).
       See Sources below.</span>
+    </div>
+
+    <div class="field">
+      <label class="check-field">
+        <input type="checkbox" id="robustToggle">
+        <span><strong>Robust plan (±30% worst case)</strong> — choose the cheapest plan that still
+        holds the target even if CO<sub>2</sub> generation is 30% higher and both leakage and window
+        strength are 30% weaker at once.</span>
+      </label>
+      <span class="hint" id="robustHint"></span>
+    </div>
+
+    <div class="field">
+      <button type="button" id="shareLink" class="small-btn">Copy link to this setup</button>
+      <span class="hint">Encodes every setting above in the URL, so a teacher can bookmark or
+      share this exact classroom plan. Nothing is uploaded.</span>
     </div>
   </section>
 
@@ -157,6 +203,7 @@
       </div>
       <ol class="plan-steps" id="planSteps"></ol>
       <p class="plan-note" id="planNote"></p>
+      <p class="plan-note robust-note" id="robustNote"></p>
 
       <h4 class="schedule-title">Bell schedule — what to do, at what time</h4>
       <div class="schedule-wrap">
@@ -251,10 +298,17 @@
       <p class="formula">minimize&nbsp; air exchange + 25 m³-equiv × micro-break minutes<br>
       subject to&nbsp; simulated peak ≤ your target</p>
       <p>It enumerates lesson-time window opening (0–100% in 5% steps) × break-time ventilation
-      (2-minute steps) × optional mid-lesson micro-breaks (0/2/3/5 min) — 504 candidate days for
-      the default timetable; the count changes with break length — simulates each one, and keeps
+      (2-minute steps, up to the longest break — each break is ventilated for its first
+      min(plan, break length) minutes, so a long lunch break can be ventilated longer than a
+      regular break) × optional mid-lesson micro-breaks (0/2/3/5 min) — 504 candidate days for
+      the default timetable; the count changes with break and long-break length — simulates
+      each one, and keeps
       the cheapest plan that holds the target. If none can, it says so and shows the best
-      achievable peak. The “intelligence” is exhaustive search over a transparent physics model,
+      achievable peak. The <strong>robust plan</strong> toggle re-runs the same search with
+      feasibility judged on the combined ±30% worst case (generation +30%, leakage and window
+      strength −30% — the dominant adverse corner), so the chosen plan holds the target even
+      if every uncertain input is off in the bad direction at once; the extra energy that
+      insurance costs is shown next to the plan. The “intelligence” is exhaustive search over a transparent physics model,
       not a black box: every candidate is scored by the same formula shown above.</p>
     </div>
     <div>
@@ -263,9 +317,14 @@
         <li>CO<sub>2</sub> generation: 0.004 L/s per person seated quietly, 0.006 talking, 0.009 active.</li>
         <li>Outdoor air 420 ppm; room starts the day at 450 ppm.</li>
         <li>Closed-window leakage 0.8 ACH by default (adjustable / calibratable).</li>
-        <li>About 30% of people stay in the room during breaks.</li>
-        <li>Window opening fraction maps linearly to ACH between leakage and full-open.</li>
-        <li>Disruption penalty: 25 m³-equivalent per micro-break minute per lesson.</li>
+        <li>About 30% of people stay in the room during breaks, including a long lunch break.</li>
+        <li>Lesson-time ACH = max(leakage, opening fraction × full-open ACH); full-open ACH is
+          itself floored at the leakage rate, so opening windows never ventilates less than
+          leaving them shut.</li>
+        <li>Disruption penalty: 25 m³-equivalent per micro-break minute per lesson — an
+          arbitrary planning weight chosen by the author, not a measured quantity. The same
+          applies to the window estimator's effective air speeds (0.05 / 0.12 m/s): rules of
+          thumb to be checked with the sensitivity table, the robust plan, or a sensor log.</li>
         <li>Energy: ρc<sub>p</sub> ≈ 1.2 kg/m³ × 1005 J/(kg·K), no heat recovery.</li>
         <li>Well-mixed air; no mechanical ventilation, filtration, or CO<sub>2</sub> sinks.</li>
       </ul>
@@ -280,14 +339,20 @@
     <table class="data-table compare-table">
       <thead><tr><th>Tool</th><th>What it tells you</th><th>What it can't do</th></tr></thead>
       <tbody>
-        <tr><td>CO<sub>2</sub> sensor / monitor</td>
-            <td>The concentration right now (measurement only)</td>
-            <td>Plan ahead — it reacts after the air is already stale, and says nothing about energy cost</td></tr>
-        <tr><td>Steady-state ventilation calculator</td>
-            <td>The constant ACH needed to hold a target forever</td>
-            <td>Model a real timetable of lessons and breaks, or compare schedules</td></tr>
+        <tr><td>CO<sub>2</sub> monitor, e.g. <strong>Aranet4</strong> (SAF Tehnika)</td>
+            <td>The concentration right now and its history — a real NDIR sensor with display,
+              alerts and app logging; the ground truth AirBell calibrates against</td>
+            <td>Plan ahead — it reacts after the air is already stale, and says nothing about
+              energy cost or when to open windows tomorrow</td></tr>
+        <tr><td><strong>NIST QICO2</strong> (Quick Indoor CO<sub>2</sub>) tool</td>
+            <td>The expected CO<sub>2</sub> for a target ventilation rate and
+              occupancy, to compare against real readings</td>
+            <td>Model a real timetable of lessons and breaks, optimize a schedule, or price
+              the energy of different targets</td></tr>
         <tr><td><strong>AirBell</strong></td>
-            <td>A whole-day, clock-timed ventilation schedule optimized for peak, energy and disruption — calibrated to your room if you have sensor data</td>
+            <td>A whole-day, clock-timed ventilation schedule optimized for peak, energy and
+              disruption — with a robust ±30% worst-case option, shareable setup links, and
+              calibration to your room if you have sensor data (e.g. from an Aranet4 log)</td>
             <td>Measure anything itself; it is a model, with assumptions stated above</td></tr>
       </tbody>
     </table>
@@ -305,6 +370,10 @@
       (<a href="https://archive.cdc.gov/www_cdc_gov/coronavirus/2019-ncov/prevent-getting-sick/improving-ventilation-in-buildings.html">archive.cdc.gov</a>).</li>
     <li>School bands: UK Department for Education, “Ventilation and air quality in education and
       childcare settings” — under 800 ppm good, 800–1,500 ppm adequate, over 1,500 ppm poor.</li>
+    <li>Comparison tools: Aranet4 CO<sub>2</sub> monitor (SAF Tehnika, NDIR sensor); NIST
+      QICO2 — Persily &amp; Polidoro, “Indoor Carbon Dioxide Metric Analysis Tool”,
+      NIST Technical Note 2213 (2022),
+      <a href="https://doi.org/10.6028/NIST.TN.2213">doi:10.6028/NIST.TN.2213</a>.</li>
     <li>Interpretation: ASHRAE Position Document on Indoor Carbon Dioxide (approved 2 Feb 2022) —
       indoor CO<sub>2</sub> is a useful ventilation indicator but not an overall indoor-air-quality
       measure, and 1,000 ppm is a widely used indicator level, not an ASHRAE health limit.
