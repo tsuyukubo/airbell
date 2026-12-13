@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AirBell — the classroom ventilation planner</title>
+<meta name="description" content="AirBell simulates a school day's classroom CO2 with a mass-balance model and searches for the least-disruptive ventilation plan that keeps the air fresh.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6v3.5L4 17h16l-2-4.5V9a6 6 0 0 0-6-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 20a2.2 2.2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <span>AirBell</span>
+  </div>
+  <span class="topbar-note">STEM for Tomorrow 2026 · Computer Science &amp; AI</span>
+</header>
+
+<section class="hero">
+  <h1>Your classroom air goes stale by 9:07&nbsp;a.m.<br><span class="accent">AirBell rings before it does.</span></h1>
+  <p class="lede">Students exhale CO<sub>2</sub> all day. In a closed classroom it quietly climbs past
+  2,000&nbsp;ppm — the zone where people feel drowsy and concentration slips. AirBell simulates your
+  whole school day with a physics mass-balance model, then searches hundreds of ventilation plans
+  to find the least-disruptive one that keeps the air fresh.</p>
+  <div class="hero-stats" id="heroStats" aria-live="polite"></div>
+</section>
+
+<main class="layout">
+  <section class="panel controls" aria-label="Classroom settings">
+    <h2>Your classroom</h2>
+    <div class="presets" role="group" aria-label="Presets">
+      <button type="button" class="preset is-active" data-preset="typical">Typical classroom</button>
+      <button type="button" class="preset" data-preset="crowded">Crowded exam room</button>
+      <button type="button" class="preset" data-preset="tutoring">Small tutoring room</button>
+      <button type="button" class="preset" data-preset="lab">Science lab</button>
+    </div>
+
+    <label class="field">
+      <span class="field-head">People in the room <output id="peopleOut"></output></span>
+      <input type="range" id="people" min="4" max="60" step="1">
+    </label>
+    <label class="field">
+      <span class="field-head">Room volume <output id="volumeOut"></output></span>
+      <input type="range" id="volume" min="40" max="400" step="5">
+      <span class="hint">Length × width × ceiling height, in cubic metres.</span>
+    </label>
+    <label class="field">
+      <span class="field-head">Activity</span>
+      <select id="activity">
+        <option value="quiet">Quiet lesson (seated, listening)</option>
+        <option value="talking">Group work (talking)</option>
+        <option value="active">Active / PE / music</option>
+      </select>
+    </label>
+    <div class="field-row">
+      <label class="field">
+        <span class="field-head">Lessons <output id="lessonsOut"></output></span>
+        <input type="range" id="lessons" min="1" max="8" step="1">
+      </label>
+      <label class="field">
+        <span class="field-head">Lesson <output id="lessonMinOut"></output></span>
+        <input type="range" id="lessonMin" min="30" max="90" step="5">
+      </label>
+      <label class="field">
+        <span class="field-head">Break <output id="breakMinOut"></output></span>
+        <input type="range" id="breakMin" min="0" max="30" step="5">
+      </label>
+    </div>
+    <label class="field">
+      <span class="field-head">Windows fully open <output id="windowAchOut"></output></span>
+      <input type="range" id="windowAch" min="2" max="20" step="1">
+      <span class="hint">Air changes per hour (ACH). Cross-ventilation with windows on two sides is often 8–15 ACH; one side only, 3–6.</span>
+    </label>
+    <label class="field">
+      <span class="field-head">Indoor–outdoor temperature gap <output id="deltaTOut"></output></span>
+      <input type="range" id="deltaT" min="0" max="30" step="1">
+      <span class="hint">Used to price the heating/cooling cost of fresh air.</span>
+    </label>
+
+    <div class="field">
+      <span class="field-head plain">Fresh-air target (peak CO<sub>2</sub>)</span>
+      <div class="segmented" role="group" aria-label="Target peak CO2">
+        <button type="button" data-target="800">800 ppm · crisp</button>
+        <button type="button" data-target="1000" class="is-active">1,000 ppm · standard</button>
+        <button type="button" data-target="1500">1,500 ppm · lenient</button>
+      </div>
+      <span class="hint">1,000 ppm is the widely used ventilation indicator for occupied rooms.</span>
+    </div>
+  </section>
+
+  <section class="panel results" aria-label="Simulation results">
+    <div class="chart-head">
+      <h2>One school day, three ways to breathe</h2>
+      <ul class="legend">
+        <li><span class="swatch sw-closed"></span>Windows closed</li>
+        <li><span class="swatch sw-breaks"></span>Break-time bursts only</li>
+        <li><span class="swatch sw-plan"></span>AirBell plan</li>
+      </ul>
+    </div>
+    <canvas id="chart" height="340" aria-label="Line chart of simulated classroom CO2 concentration over the school day"></canvas>
+    <p class="insight" id="insight" aria-live="polite"></p>
+
+    <div class="kpis" id="kpis"></div>
+
+    <div class="plan-card">
+      <div class="plan-head">
+        <h3>Your AirBell plan</h3>
+        <button type="button" id="copyPlan" class="copy-btn">Copy plan</button>
+      </div>
+      <ol class="plan-steps" id="planSteps"></ol>
+      <p class="plan-note" id="planNote"></p>
+    </div>
+  </section>
+</main>
+
+<section class="panel science">
+  <h2>How it works — the science</h2>
+  <div class="science-grid">
+    <div>
+      <h3>1 · Mass-balance physics</h3>
+      <p>The room is one well-mixed zone. With volume <em>V</em>, fresh-air flow <em>Q</em> and
+      CO<sub>2</sub> generation <em>G</em> from everyone breathing, concentration follows
+      <code>V·dC/dt = G + Q·(C<sub>out</sub> − C)</code>. AirBell uses the exact analytic solution
+      for each lesson and break — no step-size error, and every number on this page can be
+      reproduced from the formula.</p>
+    </div>
+    <div>
+      <h3>2 · Plan search, not guesswork</h3>
+      <p>AirBell enumerates window opening during lessons (0–100% in 5% steps) × break-time
+      ventilation × optional mid-lesson micro-breaks — hundreds of candidate days — simulates
+      each one, and keeps the plan that holds your target with the least total air exchange
+      (i.e. the least heating/cooling energy) and the fewest interruptions.</p>
+    </div>
+    <div>
+      <h3>3 · Honest assumptions</h3>
+      <p>Seated students generate ≈0.004 L/s of CO<sub>2</sub> each (more when talking or active);
+      outdoor air is 420 ppm; most students leave during breaks; closed-window leakage is
+      0.8 ACH. CO<sub>2</sub> here is a <em>ventilation indicator</em>, not a medical measurement —
+      if your school has a CO<sub>2</sub> sensor, trust it over any model, and use AirBell to
+      decide <em>when</em> to act.</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <p>AirBell · built solo during STEM for Tomorrow 2026 · runs entirely in your browser — no account, no uploads, no tracking.</p>
+</footer>
+
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
