@@ -18,10 +18,12 @@
 
 <section class="hero">
   <h1>Your classroom air goes stale by 9:07&nbsp;a.m.<br><span class="accent">AirBell rings before it does.</span></h1>
-  <p class="lede">Students exhale CO<sub>2</sub> all day. In a closed classroom it quietly climbs past
-  2,000&nbsp;ppm — the zone where people feel drowsy and concentration slips. AirBell simulates your
-  whole school day with a physics mass-balance model, then searches hundreds of ventilation plans
-  to find the least-disruptive one that keeps the air fresh.</p>
+  <p class="lede"><strong>Ventilation is a scheduling problem, not a hardware problem.</strong>
+  Students exhale CO<sub>2</sub> all day; in a closed classroom it quietly climbs past 2,000&nbsp;ppm,
+  far above the 1,000&nbsp;ppm level widely used as a ventilation indicator for occupied rooms.
+  AirBell simulates your whole school day with a physics mass-balance model, then searches hundreds
+  of ventilation plans to find the least-disruptive one that keeps the air fresh — when to open
+  windows, and by how much.</p>
   <div class="hero-stats" id="heroStats" aria-live="polite"></div>
 </section>
 
@@ -39,11 +41,19 @@
       <span class="field-head">People in the room <output id="peopleOut"></output></span>
       <input type="range" id="people" min="4" max="60" step="1">
     </label>
-    <label class="field">
+
+    <div class="field">
       <span class="field-head">Room volume <output id="volumeOut"></output></span>
-      <input type="range" id="volume" min="40" max="400" step="5">
-      <span class="hint">Length × width × ceiling height, in cubic metres.</span>
-    </label>
+      <input type="range" id="volume" min="40" max="600" step="5" aria-label="Room volume in cubic metres">
+      <div class="dim-row">
+        <label>Length (m)<input type="number" id="dimL" min="1" max="50" step="0.1" value="8.5"></label>
+        <label>Width (m)<input type="number" id="dimW" min="1" max="50" step="0.1" value="8"></label>
+        <label>Ceiling (m)<input type="number" id="dimH" min="1" max="15" step="0.1" value="3.1"></label>
+        <button type="button" id="dimApply" class="small-btn">Use L×W×H</button>
+      </div>
+      <span class="hint" id="dimHint">Measure the room, or drag the slider. Volume = length × width × ceiling height.</span>
+    </div>
+
     <label class="field">
       <span class="field-head">Activity</span>
       <select id="activity">
@@ -52,29 +62,62 @@
         <option value="active">Active / PE / music</option>
       </select>
     </label>
+
     <div class="field-row">
       <label class="field">
         <span class="field-head">Lessons <output id="lessonsOut"></output></span>
         <input type="range" id="lessons" min="1" max="8" step="1">
       </label>
       <label class="field">
-        <span class="field-head">Lesson <output id="lessonMinOut"></output></span>
+        <span class="field-head">Lesson length <output id="lessonMinOut"></output></span>
         <input type="range" id="lessonMin" min="30" max="90" step="5">
       </label>
       <label class="field">
-        <span class="field-head">Break <output id="breakMinOut"></output></span>
+        <span class="field-head">Break length <output id="breakMinOut"></output></span>
         <input type="range" id="breakMin" min="0" max="30" step="5">
       </label>
+      <label class="field">
+        <span class="field-head">Indoor–outdoor ΔT <output id="deltaTOut"></output></span>
+        <input type="range" id="deltaT" min="0" max="30" step="1">
+      </label>
     </div>
+    <span class="hint field-note">ΔT prices the heating/cooling cost of fresh air.</span>
+
     <label class="field">
       <span class="field-head">Windows fully open <output id="windowAchOut"></output></span>
-      <input type="range" id="windowAch" min="2" max="20" step="1">
+      <input type="range" id="windowAch" min="1" max="20" step="0.25">
       <span class="hint">Air changes per hour (ACH). Cross-ventilation with windows on two sides is often 8–15 ACH; one side only, 3–6.</span>
     </label>
+
+    <div class="field guide-box">
+      <span class="field-head plain">Estimate window ACH from your windows</span>
+      <div class="dim-row">
+        <label>Windows on
+          <select id="winSides">
+            <option value="one">One side only</option>
+            <option value="cross" selected>Two sides (cross-flow)</option>
+          </select>
+        </label>
+        <label>Openable area (m²)<input type="number" id="winArea" min="0.2" max="40" step="0.2" value="4"></label>
+        <label>Wind
+          <select id="winWind">
+            <option value="calm">Calm</option>
+            <option value="typical" selected>Typical</option>
+            <option value="breezy">Breezy</option>
+          </select>
+        </label>
+      </div>
+      <span class="hint" id="winEstimate"></span>
+      <button type="button" id="winApply" class="small-btn">Use this estimate</button>
+      <span class="hint">Rough rule of thumb only — ACH ≈ 3600 × v<sub>eff</sub> × A<sub>open</sub> / V,
+      with effective air speed v<sub>eff</sub> ≈ 0.05 m/s (one side) or 0.12 m/s (cross-flow),
+      scaled ×0.6 calm / ×1.6 breezy. A CO<sub>2</sub> sensor log (below) measures your real value.</span>
+    </div>
+
     <label class="field">
-      <span class="field-head">Indoor–outdoor temperature gap <output id="deltaTOut"></output></span>
-      <input type="range" id="deltaT" min="0" max="30" step="1">
-      <span class="hint">Used to price the heating/cooling cost of fresh air.</span>
+      <span class="field-head">Closed-window leakage <output id="baseAchOut"></output></span>
+      <input type="range" id="baseAch" min="0.1" max="3" step="0.05">
+      <span class="hint">Infiltration through gaps and the door with windows shut. Default 0.8 ACH; calibrate it from a sensor log below.</span>
     </label>
 
     <div class="field">
@@ -84,7 +127,9 @@
         <button type="button" data-target="1000" class="is-active">1,000 ppm · standard</button>
         <button type="button" data-target="1500">1,500 ppm · lenient</button>
       </div>
-      <span class="hint">1,000 ppm is the widely used ventilation indicator for occupied rooms.</span>
+      <span class="hint">CO<sub>2</sub> is a ventilation indicator, not a health limit: guidance ranges from
+      “above 800 ppm, bring in more fresh air” (CDC) to 800/1,500 ppm good/poor bands for schools (UK DfE).
+      See Sources below.</span>
     </div>
   </section>
 
@@ -105,13 +150,88 @@
     <div class="plan-card">
       <div class="plan-head">
         <h3>Your AirBell plan</h3>
-        <button type="button" id="copyPlan" class="copy-btn">Copy plan</button>
+        <div class="plan-actions">
+          <button type="button" id="copyPlan" class="copy-btn">Copy plan</button>
+          <button type="button" id="printPoster" class="copy-btn">Print door poster</button>
+        </div>
       </div>
       <ol class="plan-steps" id="planSteps"></ol>
       <p class="plan-note" id="planNote"></p>
+
+      <h4 class="schedule-title">Bell schedule — what to do, at what time</h4>
+      <div class="schedule-wrap">
+        <table class="data-table" id="scheduleTable">
+          <thead><tr><th>Time</th><th>Action</th></tr></thead>
+          <tbody id="scheduleBody"></tbody>
+        </table>
+      </div>
+      <div class="ics-row">
+        <label>Calendar date <input type="date" id="icsDate"></label>
+        <button type="button" id="downloadIcs" class="small-btn">Download .ics reminders</button>
+        <span class="hint">One reminder per bell action, for the date chosen.</span>
+      </div>
     </div>
+
+    <h3 class="section-title">Energy trade-off: what each target costs</h3>
+    <div class="schedule-wrap">
+      <table class="data-table" id="tradeoffTable">
+        <thead><tr>
+          <th>Strategy</th><th>Peak</th><th>Min &gt; 1,000</th>
+          <th>Extra energy vs closed</th><th>Plan</th>
+        </tr></thead>
+        <tbody id="tradeoffBody"></tbody>
+      </table>
+    </div>
+    <p class="table-note" id="tradeoffNote"></p>
+
+    <h3 class="section-title">Sensitivity: what if the assumptions are off by ±30%?</h3>
+    <div class="schedule-wrap">
+      <table class="data-table" id="sensitivityTable">
+        <thead><tr><th>Input varied</th><th>−30% peak</th><th>Plan peak</th><th>+30% peak</th></tr></thead>
+        <tbody id="sensitivityBody"></tbody>
+      </table>
+    </div>
+    <p class="table-note" id="sensitivityNote"></p>
   </section>
 </main>
+
+<section class="panel calibrate">
+  <h2>Calibrate with a real CO<sub>2</sub> sensor log</h2>
+  <p>Have a CO<sub>2</sub> monitor? Paste or load a day's log (<code>time,ppm</code> per line — clock
+  times like <code>9:40,1230</code> or minutes since the first lesson). AirBell fits your room's
+  closed-window leakage ACH and full-open window ACH by least squares (grid search over the same
+  physics model), reports the fit error (RMSE), and can apply the fitted values to the planner.
+  Everything stays in your browser — nothing is uploaded.</p>
+  <div class="cal-grid">
+    <div>
+      <label class="field">
+        <span class="field-head plain">Sensor CSV</span>
+        <textarea id="csvText" rows="9" spellcheck="false"
+          placeholder="time,ppm&#10;8:50,452&#10;9:00,710&#10;9:10,905&#10;…"></textarea>
+      </label>
+      <div class="cal-actions">
+        <label class="small-btn file-btn">Load CSV file<input type="file" id="csvFile" accept=".csv,.txt,text/csv,text/plain" hidden></label>
+        <button type="button" id="csvSample" class="small-btn">Generate sample data</button>
+      </div>
+      <span class="hint">Sample data is synthetic: a room with true leakage 0.6 ACH and window
+      strength 9 ACH, plus ±15 ppm noise — fit it and see AirBell recover those values.</span>
+    </div>
+    <div>
+      <label class="field">
+        <span class="field-head plain">While measuring, windows were…</span>
+        <select id="csvPattern">
+          <option value="breaks" selected>Closed in lessons, fully open at breaks</option>
+          <option value="closed">Closed all day</option>
+        </select>
+        <span class="hint">The fit assumes the timetable and class size above, and starts from your
+        first reading. With windows closed all day, only leakage can be identified.</span>
+      </label>
+      <button type="button" id="csvFit" class="small-btn primary">Fit leakage + window ACH</button>
+      <div id="csvResult" class="cal-result" aria-live="polite"></div>
+      <button type="button" id="csvApply" class="small-btn primary" hidden>Apply fitted values to planner</button>
+    </div>
+  </div>
+</section>
 
 <section class="panel science">
   <h2>How it works — the science</h2>
@@ -121,25 +241,87 @@
       <p>The room is one well-mixed zone. With volume <em>V</em>, fresh-air flow <em>Q</em> and
       CO<sub>2</sub> generation <em>G</em> from everyone breathing, concentration follows
       <code>V·dC/dt = G + Q·(C<sub>out</sub> − C)</code>. AirBell uses the exact analytic solution
-      for each lesson and break — no step-size error, and every number on this page can be
-      reproduced from the formula.</p>
+      for each lesson and break, and computes peaks and minutes-above-threshold from analytic
+      crossing times — there is no time-stepping error in the reported numbers. (The chart line is
+      drawn from per-minute samples of the same analytic curve.)</p>
     </div>
     <div>
-      <h3>2 · Plan search, not guesswork</h3>
-      <p>AirBell enumerates window opening during lessons (0–100% in 5% steps) × break-time
-      ventilation × optional mid-lesson micro-breaks — hundreds of candidate days — simulates
-      each one, and keeps the plan that holds your target with the least total air exchange
-      (i.e. the least heating/cooling energy) and the fewest interruptions.</p>
+      <h3>2 · Constrained optimization, not guesswork</h3>
+      <p>AirBell solves a small constrained optimization over a discrete plan grid:</p>
+      <p class="formula">minimize&nbsp; air exchange + 25 m³-equiv × micro-break minutes<br>
+      subject to&nbsp; simulated peak ≤ your target</p>
+      <p>It enumerates lesson-time window opening (0–100% in 5% steps) × break-time ventilation
+      (2-minute steps) × optional mid-lesson micro-breaks (0/2/3/5 min) — 504 candidate days for
+      the default timetable; the count changes with break length — simulates each one, and keeps
+      the cheapest plan that holds the target. If none can, it says so and shows the best
+      achievable peak. The “intelligence” is exhaustive search over a transparent physics model,
+      not a black box: every candidate is scored by the same formula shown above.</p>
     </div>
     <div>
-      <h3>3 · Honest assumptions</h3>
-      <p>Seated students generate ≈0.004 L/s of CO<sub>2</sub> each (more when talking or active);
-      outdoor air is 420 ppm; most students leave during breaks; closed-window leakage is
-      0.8 ACH. CO<sub>2</sub> here is a <em>ventilation indicator</em>, not a medical measurement —
-      if your school has a CO<sub>2</sub> sensor, trust it over any model, and use AirBell to
-      decide <em>when</em> to act.</p>
+      <h3>3 · Every assumption, on the page</h3>
+      <ul class="assumptions">
+        <li>CO<sub>2</sub> generation: 0.004 L/s per person seated quietly, 0.006 talking, 0.009 active.</li>
+        <li>Outdoor air 420 ppm; room starts the day at 450 ppm.</li>
+        <li>Closed-window leakage 0.8 ACH by default (adjustable / calibratable).</li>
+        <li>About 30% of people stay in the room during breaks.</li>
+        <li>Window opening fraction maps linearly to ACH between leakage and full-open.</li>
+        <li>Disruption penalty: 25 m³-equivalent per micro-break minute per lesson.</li>
+        <li>Energy: ρc<sub>p</sub> ≈ 1.2 kg/m³ × 1005 J/(kg·K), no heat recovery.</li>
+        <li>Well-mixed air; no mechanical ventilation, filtration, or CO<sub>2</sub> sinks.</li>
+      </ul>
+      <p>CO<sub>2</sub> here is a <em>ventilation indicator</em>, not a medical measurement — if your
+      school has a CO<sub>2</sub> sensor, trust it over any model, calibrate AirBell with it, and use
+      the plan to decide <em>when</em> to act.</p>
     </div>
   </div>
+
+  <h3 class="section-title">Why not just a sensor, or a ventilation calculator?</h3>
+  <div class="schedule-wrap">
+    <table class="data-table compare-table">
+      <thead><tr><th>Tool</th><th>What it tells you</th><th>What it can't do</th></tr></thead>
+      <tbody>
+        <tr><td>CO<sub>2</sub> sensor / monitor</td>
+            <td>The concentration right now (measurement only)</td>
+            <td>Plan ahead — it reacts after the air is already stale, and says nothing about energy cost</td></tr>
+        <tr><td>Steady-state ventilation calculator</td>
+            <td>The constant ACH needed to hold a target forever</td>
+            <td>Model a real timetable of lessons and breaks, or compare schedules</td></tr>
+        <tr><td><strong>AirBell</strong></td>
+            <td>A whole-day, clock-timed ventilation schedule optimized for peak, energy and disruption — calibrated to your room if you have sensor data</td>
+            <td>Measure anything itself; it is a model, with assumptions stated above</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="section-title">Sources</h3>
+  <ul class="sources">
+    <li>CO<sub>2</sub> generation rates: Persily &amp; de Jonge, “Carbon dioxide generation rates for
+      building occupants”, <em>Indoor Air</em> 2017;27:868–879
+      (<a href="https://doi.org/10.1111/ina.12383">doi:10.1111/ina.12383</a>). Their review notes
+      ASTM D6245 examples from 0.0029 L/s (child) to 0.0052 L/s (adult, office work);
+      AirBell's 0.004 L/s for seated students sits between those.</li>
+    <li>Ventilation guidance: CDC, “Improving Ventilation in Buildings” (updated 11 May 2023) —
+      portable CO<sub>2</sub> monitor readings above 800 ppm suggest bringing in more fresh air
+      (<a href="https://archive.cdc.gov/www_cdc_gov/coronavirus/2019-ncov/prevent-getting-sick/improving-ventilation-in-buildings.html">archive.cdc.gov</a>).</li>
+    <li>School bands: UK Department for Education, “Ventilation and air quality in education and
+      childcare settings” — under 800 ppm good, 800–1,500 ppm adequate, over 1,500 ppm poor.</li>
+    <li>Interpretation: ASHRAE Position Document on Indoor Carbon Dioxide (approved 2 Feb 2022) —
+      indoor CO<sub>2</sub> is a useful ventilation indicator but not an overall indoor-air-quality
+      measure, and 1,000 ppm is a widely used indicator level, not an ASHRAE health limit.
+      AirBell's targets are planning choices, presented that way.</li>
+  </ul>
+</section>
+
+<section id="poster" aria-hidden="true">
+  <h1>🔔 AirBell — fresh-air bell schedule</h1>
+  <p class="poster-meta" id="posterMeta"></p>
+  <ol id="posterSteps"></ol>
+  <table class="data-table">
+    <thead><tr><th>Time</th><th>Action</th></tr></thead>
+    <tbody id="posterSchedule"></tbody>
+  </table>
+  <p class="poster-foot">Planned with AirBell (mass-balance model; assumptions and sources in the app).
+  CO<sub>2</sub> is a ventilation indicator — if a sensor disagrees with this poster, trust the sensor.</p>
 </section>
 
 <footer>
